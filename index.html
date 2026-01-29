@@ -1,0 +1,827 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import { initializeApp } from "firebase/app";
+import { getAuth, signInAnonymously, onAuthStateChanged } from "firebase/auth";
+import { getFirestore, doc, setDoc, getDoc, collection } from "firebase/firestore";
+import { 
+  LayoutDashboard, 
+  Activity, 
+  Settings, 
+  FileText, 
+  ChevronDown, 
+  Bell, 
+  Search, 
+  Download, 
+  User, 
+  AlertCircle,
+  TrendingUp,
+  TrendingDown,
+  Menu,
+  X,
+  Lock,
+  LogOut,
+  Plus,
+  Trash2,
+  Save,
+  Target,
+  Loader2,
+  Wifi,
+  WifiOff,
+  Calendar,
+  ArrowRight
+} from 'lucide-react';
+
+// --- FIREBASE SETUP ---
+const firebaseConfig = {
+  apiKey: "AIzaSyAZxA7U0um4mfV581OMf0-dqBzuxUjCF6o",
+  authDomain: "kpi-benh-vien-tvt.firebaseapp.com",
+  projectId: "kpi-benh-vien-tvt",
+  storageBucket: "kpi-benh-vien-tvt.firebasestorage.app",
+  messagingSenderId: "322246339450",
+  appId: "1:322246339450:web:a44af7c63ce9edca50c4c3"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const APP_ID = 'hospital-kpi-v1';
+
+// --- CONSTANTS ---
+
+const INITIAL_DEPARTMENTS = [
+  { id: 'khoa-noi', name: 'Khoa Nội Tổng hợp' },
+  { id: 'khoa-ngoai', name: 'Khoa Ngoại Chấn thương' },
+  { id: 'khoa-nhi', name: 'Khoa Nhi' },
+  { id: 'khoa-hscc', name: 'Khoa Hồi sức Cấp cứu' },
+];
+
+const INITIAL_METRICS = [
+  { id: 'm1', name: 'Tổng số lần khám', unit: 'Lượt', type: 'sum' },
+  { id: 'm2', name: 'BN mới nhập viện', unit: 'Người', type: 'sum' },
+  { id: 'm3', name: 'Tổng số ngày điều trị', unit: 'Ngày', type: 'sum' },
+  { id: 'm4', name: 'Tổng số BN ra viện', unit: 'Người', type: 'sum' },
+  { id: 'm5', name: 'Tổng số BN ra khoa', unit: 'Người', type: 'sum' },
+  { id: 'm6', name: 'Ngày ĐT trung bình (Ra viện)', unit: 'Ngày', type: 'avg' },
+  { id: 'm7', name: 'Ngày ĐT trung bình (Ra khoa)', unit: 'Ngày', type: 'avg' },
+  { id: 'm8', name: 'Công suất SD giường bệnh', unit: '%', type: 'avg' },
+  { id: 'm9', name: 'BN chuyển viện/Tử vong', unit: 'Người', type: 'sum' },
+  { id: 'm10', name: 'Tổng số Thủ thuật', unit: 'Ca', type: 'sum' },
+  { id: 'm11', name: 'Tổng số Xét nghiệm', unit: 'Mẫu', type: 'sum' },
+  { id: 'm12', name: 'Tổng số CĐHA', unit: 'Ca', type: 'sum' },
+];
+
+const YEARS = [2023, 2024, 2025, 2026];
+
+// --- HELPERS ---
+const formatNumber = (num) => {
+  if (num === undefined || num === null || isNaN(num)) return '0';
+  return num.toLocaleString('vi-VN', { maximumFractionDigits: 1 });
+};
+
+// --- COMPONENTS ---
+
+const Card = ({ children, className = "" }) => (
+  <div className={`bg-white rounded-xl shadow-sm border border-slate-200 p-6 ${className}`}>
+    {children}
+  </div>
+);
+
+const MetricCard = ({ title, value, target, unit, trend }) => {
+  const percent = target ? (value / target) * 100 : 0;
+  let statusColor = "text-green-600 bg-green-50";
+  if (percent < 80) statusColor = "text-red-600 bg-red-50";
+  else if (percent < 95) statusColor = "text-amber-600 bg-amber-50";
+
+  return (
+    <Card className="hover:shadow-md transition-shadow">
+      <div className="flex justify-between items-start mb-2">
+        <h3 className="text-sm font-medium text-slate-500 truncate" title={title}>{title}</h3>
+        <span className={`text-xs font-semibold px-2 py-1 rounded-full ${statusColor}`}>
+          {percent.toFixed(1)}% KH
+        </span>
+      </div>
+      <div className="flex items-baseline gap-1 mb-3">
+        <span className="text-2xl font-bold text-slate-800">{formatNumber(value)}</span>
+        <span className="text-xs text-slate-400">{unit}</span>
+      </div>
+      <div className="w-full bg-slate-100 rounded-full h-1.5 mb-2">
+        <div 
+          className={`h-1.5 rounded-full ${percent < 80 ? 'bg-red-500' : 'bg-green-500'}`} 
+          style={{ width: `${Math.min(percent, 100)}%` }}
+        ></div>
+      </div>
+      <div className="flex items-center gap-1 text-xs">
+         {trend > 0 ? (
+           <span className="text-green-600 flex items-center"><TrendingUp size={12} className="mr-1"/> +{trend}%</span>
+         ) : trend < 0 ? (
+           <span className="text-red-600 flex items-center"><TrendingDown size={12} className="mr-1"/> {trend}%</span>
+         ) : (
+           <span className="text-slate-400">0%</span>
+         )}
+         <span className="text-slate-400"> so tháng trước</span>
+      </div>
+    </Card>
+  );
+};
+
+const LoginModal = ({ passwordInput, setPasswordInput, loginError, setLoginError, handleLogin, setShowLoginModal }) => (
+  <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4">
+    <div className="bg-white rounded-xl shadow-2xl p-8 max-w-sm w-full animate-in zoom-in duration-200">
+      <div className="text-center mb-6">
+        <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-3">
+          <Lock className="text-blue-600" size={24} />
+        </div>
+        <h3 className="text-xl font-bold text-slate-800">Đăng nhập Quản trị</h3>
+      </div>
+      <div className="space-y-4">
+        <input 
+          type="password"
+          value={passwordInput}
+          onChange={(e) => setPasswordInput(e.target.value)}
+          placeholder="Mật khẩu (12345678)"
+          className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+          onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
+        />
+        {loginError && <p className="text-red-500 text-xs">{loginError}</p>}
+        <button onClick={handleLogin} className="w-full bg-blue-600 text-white font-medium py-2 rounded-lg">Đăng nhập</button>
+        <button onClick={() => setShowLoginModal(false)} className="w-full text-slate-500 text-sm py-2">Hủy bỏ</button>
+      </div>
+    </div>
+  </div>
+);
+
+const DashboardView = ({ dashboardStats, selectedMonth }) => (
+  <div className="space-y-6 animate-in fade-in duration-500">
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <MetricCard 
+        title="Tổng lượt khám" 
+        value={dashboardStats.keyMetrics.visits.current} 
+        target={dashboardStats.keyMetrics.visits.target} 
+        unit="Lượt" 
+        trend={5.2}
+      />
+      <MetricCard 
+        title="Công suất SD giường" 
+        value={dashboardStats.keyMetrics.occupancy.current} 
+        target={dashboardStats.keyMetrics.occupancy.target}
+        unit="%" 
+        trend={-1.5}
+      />
+      <MetricCard 
+        title="BN Mới nhập viện" 
+        value={dashboardStats.keyMetrics.admissions.current} 
+        target={dashboardStats.keyMetrics.admissions.target}
+        unit="Người" 
+        trend={2.4}
+      />
+      <Card className="bg-gradient-to-br from-blue-600 to-blue-800 text-white border-none flex flex-col justify-between">
+        <div>
+          <h3 className="text-blue-100 text-sm font-medium mb-1">Hiệu suất toàn viện</h3>
+          <div className="text-3xl font-bold">{dashboardStats.avgPerformance.toFixed(1)}%</div>
+        </div>
+        <button className="bg-white/20 hover:bg-white/30 text-white text-sm py-2 rounded flex items-center justify-center gap-2 transition-colors">
+          <Download size={16} /> Xuất Báo Cáo
+        </button>
+      </Card>
+    </div>
+
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="lg:col-span-2">
+        <Card>
+          <div className="flex justify-between items-center mb-6">
+            <h2 className="text-lg font-bold text-slate-800">Xếp hạng Khoa (Tháng {selectedMonth})</h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="text-xs text-slate-500 uppercase bg-slate-50">
+                <tr>
+                  <th className="px-4 py-3">Khoa</th>
+                  <th className="px-4 py-3">Điểm KPI TB</th>
+                  <th className="px-4 py-3">Trạng thái</th>
+                  <th className="px-4 py-3 text-right">Lần khám</th>
+                  <th className="px-4 py-3 text-right">CS Giường</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dashboardStats.ranking.map((dept, index) => (
+                  <tr key={dept.id} className="border-b border-slate-100 hover:bg-slate-50">
+                    <td className="px-4 py-3 font-medium text-slate-700 flex items-center gap-2">
+                      {index === 0 && <span className="text-yellow-500">🏆</span>}
+                      {dept.name}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <div className="w-16 bg-slate-200 rounded-full h-1.5">
+                          <div className={`h-1.5 rounded-full ${dept.score >= 95 ? 'bg-green-500' : dept.score < 80 ? 'bg-red-500' : 'bg-blue-500'}`} style={{ width: `${Math.min(dept.score, 100)}%` }}></div>
+                        </div>
+                        <span className="text-xs font-semibold">{dept.score.toFixed(1)}%</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      {dept.score >= 95 ? <span className="bg-green-100 text-green-700 px-2 py-1 rounded text-xs font-medium">Xuất sắc</span> : 
+                       dept.score < 80 ? <span className="bg-red-100 text-red-700 px-2 py-1 rounded text-xs font-medium">Cảnh báo</span> : 
+                       <span className="bg-blue-100 text-blue-700 px-2 py-1 rounded text-xs font-medium">Đạt</span>}
+                    </td>
+                    <td className="px-4 py-3 text-right">{formatNumber(dept.data['m1'])}</td>
+                    <td className="px-4 py-3 text-right">{formatNumber(dept.data['m8'])}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      </div>
+
+      <div>
+        <Card className="h-full border-l-4 border-l-red-500">
+          <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+            <AlertCircle className="text-red-500" size={20}/>
+            Cảnh báo KPI
+          </h2>
+          <div className="space-y-4">
+            {dashboardStats.ranking.filter(d => d.score < 85).map(dept => (
+              <div key={dept.id} className="p-3 bg-red-50 rounded-lg border border-red-100">
+                <div className="font-medium text-red-800 text-sm mb-1">{dept.name}</div>
+                <div className="text-red-600 text-xs mb-2">Điểm KPI TB thấp ({dept.score.toFixed(1)}%)</div>
+              </div>
+            ))}
+            {dashboardStats.ranking.filter(d => d.score < 85).length === 0 && (
+              <div className="text-slate-500 text-sm italic text-center py-8">Tuyệt vời! Không có cảnh báo.</div>
+            )}
+          </div>
+        </Card>
+      </div>
+    </div>
+  </div>
+);
+
+// --- REDESIGNED DATA ENTRY VIEW (Based on Image) ---
+const DataEntryView = ({ departments, metrics, selectedDept, setSelectedDept, selectedMonth, setSelectedMonth, selectedYear, setSelectedYear, data, quotas, prevYearData, handleDataChange, handleSaveData, isSaving }) => {
+  const deptData = data[selectedDept] || {};
+  const currentMonthData = deptData[selectedMonth] || {};
+  const prevMonthData = deptData[selectedMonth - 1] || {};
+  const deptQuota = quotas[selectedDept] || {};
+
+  const calculateYTD = (metricId, type) => {
+    let sum = 0;
+    let count = 0;
+    for (let m = 1; m <= selectedMonth; m++) {
+      const val = deptData[m]?.[metricId] || 0;
+      sum += val;
+      if (val > 0) count++;
+    }
+    if (type === 'sum') return sum;
+    if (type === 'avg') return count > 0 ? sum / count : 0;
+    return 0;
+  };
+
+  return (
+    <div className="max-w-[1400px] mx-auto animate-in slide-in-from-bottom-4 duration-500">
+      <Card className="mb-6 shadow-md border-slate-200">
+        {/* Controls Header */}
+        <div className="flex flex-col lg:flex-row gap-6 items-end mb-6 pb-6 border-b border-slate-100 bg-slate-50 -mx-6 -mt-6 p-6 rounded-t-xl">
+           <div className="w-full lg:w-1/4">
+             <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Năm Tài Chính</label>
+             <div className="relative">
+                <select 
+                  className="w-full p-2 bg-white border border-slate-300 rounded shadow-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer text-sm"
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(Number(e.target.value))}
+                >
+                  {YEARS.map(y => <option key={y} value={y}>Năm {y}</option>)}
+                </select>
+                <Calendar className="absolute right-3 top-2.5 text-slate-400 pointer-events-none" size={16}/>
+             </div>
+           </div>
+
+           <div className="w-full lg:w-1/4">
+             <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Tháng Báo Cáo</label>
+             <div className="relative">
+                <select 
+                  className="w-full p-2 bg-white border border-slate-300 rounded shadow-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer text-sm"
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                >
+                  {[...Array(12)].map((_, i) => (
+                    <option key={i+1} value={i+1}>Tháng {i+1}</option>
+                  ))}
+                </select>
+                <ChevronDown className="absolute right-3 top-2.5 text-slate-400 pointer-events-none" size={16}/>
+             </div>
+           </div>
+
+           <div className="w-full lg:w-1/3">
+             <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Khoa / Phòng</label>
+             <div className="relative">
+                <select 
+                  className="w-full p-2 bg-blue-50 border border-blue-300 rounded shadow-sm font-bold text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer text-sm"
+                  value={selectedDept}
+                  onChange={(e) => setSelectedDept(e.target.value)}
+                >
+                  {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+                <ChevronDown className="absolute right-3 top-2.5 text-blue-500 pointer-events-none" size={16}/>
+             </div>
+           </div>
+        </div>
+
+        {/* --- WORD-LIKE TABLE STRUCTURE --- */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left border-collapse border border-slate-300">
+            <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-xs">
+              <tr>
+                <th className="border border-slate-300 px-2 py-3 text-center w-10">TT</th>
+                <th className="border border-slate-300 px-3 py-3 w-[30%]">Nội dung thực hiện Chỉ tiêu</th>
+                <th className="border border-slate-300 px-2 py-3 text-right">
+                    T.Hiện<br/>
+                    {selectedMonth === 1 ? `T12/${selectedYear - 1}` : `Tháng ${selectedMonth - 1}`}
+                </th>
+                <th className="border border-slate-300 px-2 py-3 text-right">C.Tiêu<br/>Tháng {selectedMonth}</th>
+                <th className="border border-slate-300 px-2 py-3 text-right bg-yellow-100 text-red-700 border-x-2 border-x-blue-200">Thực hiện<br/>Tháng {selectedMonth}</th>
+                <th className="border border-slate-300 px-2 py-3 text-center">Đạt %<br/>CTKH</th>
+                <th className="border border-slate-300 px-2 py-3 text-center bg-slate-50">Đạt %<br/>KH Năm</th>
+                <th className="border border-slate-300 px-3 py-3 text-right bg-slate-50 min-w-[140px]">SL Thực hiện /<br/>Chỉ tiêu Năm</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {metrics.map((metric, idx) => {
+                const annualQuota = deptQuota[metric.id] || 0;
+                const monthlyTarget = metric.type === 'avg' ? annualQuota : Math.ceil(annualQuota / 12);
+                
+                // --- LOGIC: Handle Prev Month Value for Month 1 ---
+                let prevVal = 0;
+                if (selectedMonth === 1) {
+                    // If Jan, try to get Dec of prev year
+                    prevVal = prevYearData?.[selectedDept]?.[12]?.[metric.id] || 0;
+                } else {
+                    prevVal = prevMonthData[metric.id] || 0;
+                }
+                
+                const currentVal = currentMonthData[metric.id] || 0;
+                const monthlyPercent = monthlyTarget > 0 ? (currentVal / monthlyTarget) * 100 : 0;
+                const ytdVal = calculateYTD(metric.id, metric.type);
+                const yearlyPercent = annualQuota > 0 ? (ytdVal / annualQuota) * 100 : 0;
+
+                return (
+                  <tr key={metric.id} className="hover:bg-blue-50 transition-colors">
+                    <td className="border border-slate-300 px-2 py-2 text-center text-slate-500 font-medium">{idx + 1}</td>
+                    <td className="border border-slate-300 px-3 py-2 font-semibold text-slate-700">
+                      {metric.name}
+                      <div className="text-[10px] font-normal text-slate-500 italic">({metric.unit})</div>
+                    </td>
+                    <td className="border border-slate-300 px-2 py-2 text-right text-slate-600">
+                      {formatNumber(prevVal)}
+                    </td>
+                    <td className="border border-slate-300 px-2 py-2 text-right text-slate-600 font-medium bg-slate-50">
+                      {formatNumber(monthlyTarget)}
+                    </td>
+                    <td className="border border-slate-300 px-1 py-1 bg-yellow-50 border-x-2 border-x-blue-200 p-0 relative">
+                       <input 
+                        type="number"
+                        value={currentVal || ''}
+                        onChange={(e) => handleDataChange(metric.id, e.target.value)}
+                        className="w-full h-10 bg-transparent text-right font-bold text-red-600 text-base px-2 focus:outline-none focus:bg-white transition-colors"
+                        placeholder="0"
+                       />
+                    </td>
+                    <td className="border border-slate-300 px-2 py-2 text-center font-bold">
+                       <span className={monthlyPercent < 80 ? 'text-red-500' : 'text-green-600'}>
+                         {monthlyPercent.toFixed(1)}%
+                       </span>
+                    </td>
+                    <td className="border border-slate-300 px-2 py-2 text-center bg-slate-50 text-slate-700 font-medium">
+                       {yearlyPercent.toFixed(1)}%
+                    </td>
+                    <td className="border border-slate-300 px-3 py-2 text-right bg-slate-50 font-mono text-xs">
+                       <span className="font-bold text-slate-800">{formatNumber(ytdVal)}</span>
+                       <span className="text-slate-400 mx-1">/</span>
+                       <span className="text-slate-500">{formatNumber(annualQuota)}</span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="mt-8 flex justify-end gap-3 sticky bottom-4">
+          <button 
+            onClick={handleSaveData}
+            disabled={isSaving}
+            className="px-8 py-3 rounded bg-blue-600 text-white hover:bg-blue-700 shadow-lg font-bold flex items-center gap-2 disabled:opacity-50 transition-all uppercase text-sm"
+          >
+             {isSaving ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}
+             {isSaving ? 'Đang lưu...' : `Lưu Báo Cáo Tháng ${selectedMonth}`}
+          </button>
+        </div>
+      </Card>
+    </div>
+  );
+};
+
+const AdminView = ({ 
+  departments, 
+  quotas, 
+  metrics,
+  handleAddDepartment, 
+  handleUpdateDeptName, 
+  handleDeleteDepartment, 
+  handleQuotaChange, 
+  handleSaveConfig,
+  isSaving,
+  selectedYear,
+  setSelectedYear
+}) => (
+  <div className="space-y-8 animate-in fade-in duration-500">
+    <Card className="border-l-4 border-l-green-500">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
+        <div>
+           <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+             <Target size={20} className="text-green-500"/>
+             Phân bổ Chỉ tiêu Năm (Targets)
+           </h2>
+           <p className="text-sm text-slate-500">Thiết lập chỉ tiêu cho từng khoa theo năm tài chính.</p>
+        </div>
+        
+        <div className="flex flex-wrap gap-2 items-center bg-slate-50 p-2 rounded-lg border border-slate-200">
+          <span className="text-xs font-bold text-slate-500 uppercase px-2">Năm áp dụng:</span>
+          <select 
+            className="bg-white border border-slate-300 rounded px-3 py-1.5 text-sm font-bold text-slate-700 focus:outline-none focus:border-blue-500"
+            value={selectedYear}
+            onChange={(e) => setSelectedYear(Number(e.target.value))}
+          >
+             {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
+          </select>
+        </div>
+
+        <div className="flex gap-2">
+          <button 
+            onClick={handleSaveConfig}
+            disabled={isSaving}
+            className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 flex items-center gap-2 font-medium disabled:opacity-50"
+          >
+             {isSaving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
+             Lưu Cấu Hình
+          </button>
+          <button onClick={handleAddDepartment} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 flex items-center gap-2 font-medium">
+            <Plus size={16} /> Thêm Khoa
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm text-left">
+          <thead className="bg-slate-50 text-slate-500 uppercase text-xs">
+            <tr>
+              <th className="px-4 py-3 rounded-tl-lg min-w-[200px]">Tên Khoa / Phòng</th>
+              {metrics.map(m => (
+                <th key={m.id} className="px-4 py-3 text-right whitespace-nowrap bg-slate-50 border-l border-slate-100">
+                  <div className="truncate w-24" title={m.name}>{m.name}</div>
+                  <div className="text-[10px] text-slate-400 font-normal">({m.unit})</div>
+                </th>
+              ))}
+              <th className="px-4 py-3 text-center">Xóa</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {departments.map(dept => (
+              <tr key={dept.id} className="hover:bg-slate-50 group">
+                <td className="px-4 py-3">
+                  <input 
+                    type="text"
+                    value={dept.name}
+                    onChange={(e) => handleUpdateDeptName(dept.id, e.target.value)}
+                    className="w-full bg-transparent font-medium text-slate-700 border-b border-transparent focus:border-blue-500 focus:outline-none"
+                  />
+                </td>
+                {metrics.map(m => (
+                  <td key={m.id} className="px-4 py-3 text-right border-l border-slate-100">
+                    <input 
+                      type="number"
+                      value={quotas[dept.id]?.[m.id] || 0}
+                      onChange={(e) => handleQuotaChange(dept.id, m.id, e.target.value)}
+                      className="w-20 text-right bg-transparent border-b border-transparent group-hover:border-slate-300 focus:border-blue-500 focus:outline-none transition-all font-mono text-xs"
+                    />
+                  </td>
+                ))}
+                <td className="px-4 py-3 text-center">
+                  <button onClick={() => handleDeleteDepartment(dept.id)} className="text-slate-400 hover:text-red-500 transition-colors p-1">
+                    <Trash2 size={16} />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  </div>
+);
+
+// --- MAIN APPLICATION ---
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('dashboard');
+  
+  // App State
+  const [departments, setDepartments] = useState([]); 
+  const [metrics, setMetrics] = useState([]); 
+  const [quotas, setQuotas] = useState({});
+  const [data, setData] = useState({});
+  const [prevYearData, setPrevYearData] = useState({}); // Stores data of (selectedYear - 1)
+  const [isDataLoaded, setIsDataLoaded] = useState(false);
+
+  // Selection State
+  const [selectedDept, setSelectedDept] = useState('khoa-noi');
+  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
+  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+  
+  // UI State
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [user, setUser] = useState(null);
+  
+  // Auth State
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [loginError, setLoginError] = useState('');
+
+  const toggleSidebar = () => setIsSidebarOpen(!isSidebarOpen);
+
+  // --- FIREBASE INIT & SYNC ---
+
+  useEffect(() => {
+    const initAuth = async () => {
+      try { await signInAnonymously(auth); } catch (error) { console.error("Auth error:", error); }
+    };
+    initAuth();
+
+    const unsubscribe = onAuthStateChanged(auth, async (u) => {
+      setUser(u);
+      // Data loading is triggered by useEffect below on user/year change
+    });
+    return () => unsubscribe();
+  }, []); 
+
+  // Reload data when Year changes
+  useEffect(() => {
+    if (user) {
+        loadDataForYear(selectedYear);
+    }
+  }, [selectedYear, user]);
+
+  // Specific Effect: Load Prev Year Data if Month is Jan
+  useEffect(() => {
+    if (user && selectedMonth === 1) {
+        const fetchPrevYear = async () => {
+             const prevYear = selectedYear - 1;
+             const recordsRef = doc(db, 'artifacts', APP_ID, 'public', 'data', 'records', `yearly_data_${prevYear}`);
+             try {
+                  const snap = await getDoc(recordsRef);
+                  if (snap.exists()) setPrevYearData(snap.data().allData || {});
+                  else setPrevYearData({});
+             } catch (e) {
+                  console.error("Error fetching prev year:", e);
+                  setPrevYearData({});
+             }
+        }
+        fetchPrevYear();
+    }
+  }, [selectedYear, selectedMonth, user]);
+
+
+  const loadDataForYear = async (year) => {
+    setIsDataLoaded(false);
+    // Dynamic paths based on YEAR
+    const configRef = doc(db, 'artifacts', APP_ID, 'public', 'data', 'config', `main_settings_${year}`);
+    const recordsRef = doc(db, 'artifacts', APP_ID, 'public', 'data', 'records', `yearly_data_${year}`);
+
+    try {
+      const [configSnap, recordsSnap] = await Promise.all([ getDoc(configRef), getDoc(recordsRef) ]);
+
+      if (configSnap.exists()) {
+        const cfg = configSnap.data();
+        setDepartments(cfg.departments || INITIAL_DEPARTMENTS);
+        setMetrics(cfg.metrics || INITIAL_METRICS);
+        setQuotas(cfg.quotas || {}); 
+      } else {
+        setDepartments(INITIAL_DEPARTMENTS);
+        setMetrics(INITIAL_METRICS);
+        setQuotas({}); 
+      }
+
+      if (recordsSnap.exists()) {
+          setData(recordsSnap.data().allData || {});
+      } else {
+          setData({}); 
+      }
+    } catch (e) {
+      console.error("Error loading data:", e);
+    } finally {
+      setIsDataLoaded(true);
+    }
+  };
+
+  const handleSaveConfig = async () => {
+    if (!user) return;
+    setIsSaving(true);
+    try {
+      await setDoc(doc(db, 'artifacts', APP_ID, 'public', 'data', 'config', `main_settings_${selectedYear}`), {
+        departments, metrics, quotas
+      });
+      alert(`Đã lưu cấu hình Năm ${selectedYear}!`);
+    } catch (e) {
+      alert("Lỗi: " + e.message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveData = async () => {
+    if (!user) return;
+    setIsSaving(true);
+    try {
+      await setDoc(doc(db, 'artifacts', APP_ID, 'public', 'data', 'records', `yearly_data_${selectedYear}`), {
+        allData: data
+      }, { merge: true });
+      alert(`Đã lưu dữ liệu Tháng ${selectedMonth}/${selectedYear}!`);
+    } catch (e) {
+      alert("Lỗi: " + e.message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+
+  // --- LOGIC: DASHBOARD CALCULATIONS ---
+  const dashboardStats = useMemo(() => {
+    let stats = {
+      keyMetrics: {
+        visits: { current: 0, target: 0 },
+        admissions: { current: 0, target: 0 },
+        occupancy: { current: 0, target: 0 }
+      },
+      avgPerformance: 0,
+      ranking: []
+    };
+
+    if (!isDataLoaded || departments.length === 0) return stats;
+
+    let grandTotalScore = 0;
+
+    departments.forEach(dept => {
+      const currentData = data[dept.id]?.[selectedMonth] || {};
+      const deptQuota = quotas[dept.id] || {};
+
+      stats.keyMetrics.visits.current += (currentData['m1'] || 0);
+      stats.keyMetrics.visits.target += (deptQuota['m1'] || 0) / 12;
+      
+      stats.keyMetrics.admissions.current += (currentData['m2'] || 0);
+      stats.keyMetrics.admissions.target += (deptQuota['m2'] || 0) / 12;
+
+      stats.keyMetrics.occupancy.current += (currentData['m8'] || 0);
+      stats.keyMetrics.occupancy.target += (deptQuota['m8'] || 0);
+
+      let totalPercent = 0;
+      let metricCount = 0;
+      metrics.forEach(m => {
+        const actual = currentData[m.id] || 0;
+        const monthlyTarget = m.type === 'avg' ? deptQuota[m.id] : Math.ceil((deptQuota[m.id] || 0) / 12); 
+        if (monthlyTarget > 0) {
+            totalPercent += (actual / monthlyTarget);
+            metricCount++;
+        }
+      });
+      const avgScore = metricCount > 0 ? (totalPercent / metricCount) * 100 : 0;
+      grandTotalScore += avgScore;
+      
+      stats.ranking.push({
+        id: dept.id,
+        name: dept.name,
+        score: avgScore,
+        data: currentData
+      });
+    });
+
+    if (departments.length > 0) {
+      stats.keyMetrics.occupancy.current /= departments.length;
+      stats.keyMetrics.occupancy.target /= departments.length;
+      stats.avgPerformance = grandTotalScore / departments.length;
+    }
+    
+    stats.ranking.sort((a, b) => b.score - a.score);
+    return stats;
+  }, [data, quotas, selectedMonth, departments, metrics, isDataLoaded]);
+
+  // --- HANDLERS ---
+  const handleLogin = () => {
+    if (passwordInput === '12345678') {
+      setIsAdmin(true); setShowLoginModal(false); setPasswordInput(''); setLoginError(''); setActiveTab('admin');
+    } else {
+      setLoginError('Mật khẩu không đúng!');
+    }
+  };
+
+  const handleDataChange = (metricId, value) => {
+    setData(prev => ({
+      ...prev,
+      [selectedDept]: {
+        ...prev[selectedDept],
+        [selectedMonth]: {
+          ...prev[selectedDept]?.[selectedMonth],
+          [metricId]: Number(value)
+        }
+      }
+    }));
+  };
+
+  const handleQuotaChange = (deptId, metricId, value) => {
+    setQuotas(prev => ({
+      ...prev,
+      [deptId]: { ...prev[deptId], [metricId]: Number(value) }
+    }));
+  };
+
+  const handleAddDepartment = () => {
+    const newId = `khoa-new-${Date.now()}`;
+    setDepartments([...departments, { id: newId, name: 'Khoa Mới' }]);
+  };
+  const handleDeleteDepartment = (id) => {
+    if (window.confirm('Xóa khoa này?')) setDepartments(departments.filter(d => d.id !== id));
+  };
+  const handleUpdateDeptName = (id, name) => {
+    setDepartments(departments.map(d => d.id === id ? { ...d, name } : d));
+  };
+
+  // --- LOADING SCREEN ---
+  if (!isDataLoaded) {
+    return (
+      <div className="h-screen w-full flex flex-col items-center justify-center bg-slate-50 text-slate-400">
+        <Loader2 size={48} className="animate-spin text-blue-500 mb-4" />
+        <h2 className="text-xl font-semibold text-slate-700">Đang đồng bộ dữ liệu Năm {selectedYear}...</h2>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-screen bg-slate-50 font-sans text-slate-800">
+      {showLoginModal && <LoginModal {...{passwordInput, setPasswordInput, loginError, setLoginError, handleLogin, setShowLoginModal}} />}
+
+      <aside className={`fixed inset-y-0 left-0 z-50 w-64 bg-slate-900 text-white transition-transform ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'} lg:relative lg:translate-x-0 shadow-xl`}>
+        <div className="p-6 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 bg-blue-500 rounded-lg flex items-center justify-center"><Activity className="text-white" size={20} /></div>
+            <span className="text-lg font-bold">MediKPI Pro</span>
+          </div>
+          <button onClick={toggleSidebar} className="lg:hidden text-slate-400"><X size={20} /></button>
+        </div>
+        <nav className="mt-6 px-3 space-y-1">
+          <button onClick={() => setActiveTab('dashboard')} className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors ${activeTab === 'dashboard' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800'}`}>
+            <LayoutDashboard size={20} /> Tổng quan
+          </button>
+          <button onClick={() => setActiveTab('entry')} className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors ${activeTab === 'entry' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800'}`}>
+            <FileText size={20} /> Nhập liệu
+          </button>
+          <button onClick={() => isAdmin ? setActiveTab('admin') : setShowLoginModal(true)} className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors ${activeTab === 'admin' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800'}`}>
+            <Settings size={20} /> Cấu hình (Admin)
+          </button>
+        </nav>
+        <div className="absolute bottom-0 left-0 right-0 p-4 border-t border-slate-800 bg-slate-900">
+           {isAdmin ? 
+             <div className="flex justify-between items-center text-green-400"><span className="text-xs font-bold flex gap-2"><User size={16}/> Admin Online</span><button onClick={() => {setIsAdmin(false); setActiveTab('dashboard')}}><LogOut size={16}/></button></div> : 
+             <button onClick={() => setShowLoginModal(true)} className="w-full flex justify-center gap-2 bg-slate-800 text-slate-300 text-xs py-2 rounded"><Lock size={14} /> Đăng nhập Admin</button>
+           }
+        </div>
+      </aside>
+
+      <main className="flex-1 flex flex-col h-screen overflow-hidden">
+        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 shadow-sm z-10">
+          <div className="flex items-center gap-4">
+            <button onClick={toggleSidebar} className="lg:hidden text-slate-500"><Menu size={24} /></button>
+            <h1 className="text-xl font-bold text-slate-800 hidden md:block">{activeTab === 'dashboard' ? 'Tổng quan Bệnh viện' : activeTab === 'entry' ? 'Cập nhật số liệu' : 'Quản trị hệ thống'}</h1>
+          </div>
+          <div className="flex items-center gap-4">
+            {user ? (
+               <span className="flex items-center gap-1 text-xs text-green-600 bg-green-50 px-2 py-1 rounded-full border border-green-200">
+                 <Wifi size={12} /> Đã kết nối
+               </span>
+            ) : (
+               <span className="flex items-center gap-1 text-xs text-slate-400 bg-slate-100 px-2 py-1 rounded-full">
+                 <WifiOff size={12} /> Offline
+               </span>
+            )}
+            <div className="relative hidden md:block"><Search className="absolute left-3 top-2.5 text-slate-400" size={18} /><input type="text" placeholder="Tìm kiếm..." className="pl-10 pr-4 py-2 bg-slate-100 rounded-full text-sm w-64 focus:outline-none" /></div>
+            <button className="relative p-2 text-slate-500 hover:bg-slate-100 rounded-full"><Bell size={20} /><span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full border border-white"></span></button>
+          </div>
+        </header>
+
+        <div className="flex-1 overflow-y-auto p-4 md:p-8 bg-slate-50">
+          {activeTab === 'dashboard' && <DashboardView dashboardStats={dashboardStats} selectedMonth={selectedMonth} />}
+          {activeTab === 'entry' && <DataEntryView {...{departments, metrics, selectedDept, setSelectedDept, selectedMonth, setSelectedMonth, selectedYear, setSelectedYear, data, quotas, prevYearData, handleDataChange, handleSaveData, isSaving}} />}
+          {activeTab === 'admin' && isAdmin && <AdminView {...{departments, quotas, metrics, handleAddDepartment, handleUpdateDeptName, handleDeleteDepartment, handleQuotaChange, handleSaveConfig, isSaving, selectedYear, setSelectedYear}} />}
+          {activeTab === 'admin' && !isAdmin && <div className="flex flex-col items-center justify-center h-full text-slate-400"><Lock size={48} className="mb-4 text-slate-300" /><p>Vui lòng đăng nhập.</p><button onClick={() => setShowLoginModal(true)} className="mt-4 text-blue-600 hover:underline">Đăng nhập ngay</button></div>}
+        </div>
+      </main>
+    </div>
+  );
+}
